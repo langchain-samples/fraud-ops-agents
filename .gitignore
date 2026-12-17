@@ -1,0 +1,13 @@
+.env
+.venv/
+__pycache__/
+node_modules/
+.next/
+.langgraph_api/
+librechat/LibreChat/
+librechat/TEST_ACCOUNT.md
+.env*.local
+.DS_Store
+# Local-only notes and helpers
+LEARNINGS.md
+with-gateway.sh

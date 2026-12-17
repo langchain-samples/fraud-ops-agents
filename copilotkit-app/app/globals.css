@@ -1,0 +1,18 @@
+* { box-sizing: border-box; }
+body { margin: 0; font-family: ui-sans-serif, system-ui, sans-serif; background: #f6f7f9; color: #111; }
+header { padding: 14px 24px; background: #fff; border-bottom: 1px solid #e3e5e8; display: flex; gap: 24px; align-items: center; }
+header h1 { font-size: 16px; margin: 0; }
+nav { display: flex; gap: 8px; }
+nav button { border: 1px solid #d0d4da; background: #fff; padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+nav button.active { background: #111; color: #fff; border-color: #111; }
+main { display: grid; grid-template-columns: 320px 1fr; height: calc(100vh - 53px); }
+aside { padding: 20px; border-right: 1px solid #e3e5e8; background: #fff; font-size: 13px; line-height: 1.5; overflow: auto; }
+aside h2 { font-size: 14px; margin: 0 0 8px; }
+aside code { background: #f0f1f3; padding: 1px 4px; border-radius: 4px; }
+.chat { height: 100%; min-height: 0; }
+.approval { border: 1px solid #f0b429; background: #fffaeb; border-radius: 10px; padding: 12px 14px; margin: 8px 0; font-size: 13px; }
+.approval pre { background: #fff; border: 1px solid #eee; padding: 8px; border-radius: 6px; white-space: pre-wrap; font-size: 12px; }
+.approval button { margin-right: 8px; padding: 6px 12px; border-radius: 6px; border: 1px solid #ccc; cursor: pointer; }
+.approval button.approve { background: #0f7b3e; color: #fff; border-color: #0f7b3e; }
+.approval button.reject { background: #b42318; color: #fff; border-color: #b42318; }
+.approval input { width: 100%; margin: 6px 0; padding: 6px; border: 1px solid #ccc; border-radius: 6px; }

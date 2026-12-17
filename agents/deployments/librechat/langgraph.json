@@ -1,0 +1,16 @@
+{
+  "$schema": "https://langgra.ph/schema.json",
+  "dependencies": [
+    "../.."
+  ],
+  "graphs": {
+    "rules_builder_tool": {
+      "path": "../../src/fraud_ops/agents.py:rules_builder_tool",
+      "description": "Build a fraud rule from a plain-language request. Returns the rule JSON, its backtest on 500 labelled transactions, and a summary."
+    },
+    "transaction_review_tool": {
+      "path": "../../src/fraud_ops/agents.py:transaction_review_tool",
+      "description": "Review one transaction id (for example txn_09003) and return a recommendation, a 0-100 risk score and the evidence behind it. Read-only."
+    }
+  }
+}

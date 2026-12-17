@@ -1,0 +1,20 @@
+{
+  "$schema": "https://langgra.ph/schema.json",
+  "dependencies": [
+    "../.."
+  ],
+  "graphs": {
+    "rules_builder": {
+      "path": "../../src/fraud_ops/agents.py:rules_builder",
+      "description": "Chat with an assistant that turns a plain-language idea into a validated, backtested fraud rule."
+    },
+    "transaction_review": {
+      "path": "../../src/fraud_ops/agents.py:transaction_review",
+      "description": "Chat with a transaction review assistant. It gathers evidence, recommends a decision, and records it only after analyst sign-off."
+    },
+    "review_queue_triage": {
+      "path": "../../src/fraud_ops/agents.py:review_queue_triage",
+      "description": "Work the manual review queue: auto-approve clear low-risk orders, propose declines for analyst sign-off, escalate the rest."
+    }
+  }
+}

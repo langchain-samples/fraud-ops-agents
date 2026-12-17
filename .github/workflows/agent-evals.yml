@@ -1,0 +1,21 @@
+# Blocks a merge when the agents regress on their LangSmith datasets.
+name: agent-evals
+on:
+  pull_request:
+    paths: ["agents/**", "evals/**"]
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
+      LANGSMITH_TRACING: "true"
+      LANGSMITH_PROJECT: fraud-ops-ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --project agents
+      - name: Rules builder must stay above 0.75
+        run: uv run --project agents python evals/run_evals.py rules --gate 0.75 --prefix "pr-${{ github.event.number }}-"
+      - name: Transaction review must stay above 0.80
+        run: uv run --project agents python evals/run_evals.py review --gate 0.80 --prefix "pr-${{ github.event.number }}-"

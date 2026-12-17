@@ -1,0 +1,30 @@
+# LibreChat config for the fraud-ops demo.
+# Our agents run on Agent Server (../agents) and are exposed over MCP at /mcp.
+# LibreChat treats each one as a tool that its own chat or agents can call.
+version: 1.3.19
+cache: true
+
+interface:
+  feedback: true   # thumbs up/down are stored on LibreChat messages (exported only to Langfuse natively)
+
+# LibreChat blocks private and loopback MCP targets by default (SSRF protection).
+# Allow exactly the LibreChat deployment's Agent Server port on the Docker host.
+mcpSettings:
+  allowedDomains:
+    - 'host.docker.internal'
+  allowedAddresses:
+    - 'host.docker.internal:2025'
+
+mcpServers:
+  fraud-ops:
+    type: streamable-http
+    url: http://host.docker.internal:2025/mcp   # the LibreChat deployment (agents/deployments/librechat)
+    timeout: 300000            # agent tool calls run a full agent loop; allow up to 5 minutes
+    serverInstructions: true
+    toolFilter:
+      # Expose only the typed, read-only tool graphs. The chat graphs pause for
+      # analyst sign-off (interrupts), which an MCP tool call can't surface here,
+      # and queue triage writes decisions.
+      include:
+        - rules_builder_tool
+        - transaction_review_tool
