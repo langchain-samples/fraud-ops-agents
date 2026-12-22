@@ -169,6 +169,44 @@ _g.add_edge(START, "review")
 _g.add_edge("review", END)
 transaction_review_tool = _g.compile(name="transaction_review_tool")
 
+class DecisionRequest(TypedDict):
+    transaction_id: str  # for example txn_09003
+    decision: Literal["approve_transaction", "decline_transaction", "escalate"]
+    rationale: str  # the evidence behind the decision, citing values
+
+
+class DecisionResult(TypedDict):
+    recorded: bool
+    transaction_id: str
+    decision: str
+    rationale: str
+    recorded_at: str
+
+
+class _DecisionState(DecisionRequest, DecisionResult, total=False):
+    pass
+
+
+def _record(state: _DecisionState) -> dict:
+    out = json.loads(
+        T.record_decision.invoke(
+            {"transaction_id": state["transaction_id"], "decision": state["decision"], "rationale": state["rationale"]}
+        )
+    )
+    if not out.get("recorded"):
+        raise ValueError(str(out))
+    return out
+
+
+# WRITE tool for MCP clients. It has no approval step of its own: the client must gate it.
+# LibreChat does this with an admin `toolApproval.ask` rule (see librechat/librechat.yaml),
+# which shows its own approval card before the call is sent.
+_g = StateGraph(_DecisionState, input_schema=DecisionRequest, output_schema=DecisionResult)
+_g.add_node("record", _record)
+_g.add_edge(START, "record")
+_g.add_edge("record", END)
+record_decision_tool = _g.compile(name="record_decision_tool")
+
 # ----------------------------------------------------------- review queue triage
 
 TRIAGE_PROMPT = """You maintain the manual review queue so analysts only see hard cases.

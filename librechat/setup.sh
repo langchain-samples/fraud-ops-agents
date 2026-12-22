@@ -11,7 +11,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(dirname "$here")"
 cd "$here"
 [ -d LibreChat ] || git clone --depth 1 https://github.com/danny-avila/LibreChat.git
-cp librechat.yaml docker-compose.override.yml LibreChat/
+cp librechat.yaml docker-compose.override.yml otel-collector.yaml LibreChat/
+mkdir -p LibreChat/langsmith-bridge && cp langsmith-bridge/bridge.py LibreChat/langsmith-bridge/
+mkdir -p LibreChat/otel-capture
 cd LibreChat
 [ -f .env ] || cp .env.example .env
 
@@ -47,7 +49,19 @@ upsert SCHEDULES_SINGLE_PROCESS true
 upsert ALLOW_REGISTRATION true
 upsert ALLOW_EMAIL_LOGIN true
 upsert ALLOW_UNVERIFIED_EMAIL_LOGIN true
-# LibreChat's own turns are not traced to LangSmith: turning LANGSMITH_TRACING on inside
-# LibreChat breaks its chat runs. Our agents trace from Agent Server instead.
+# LibreChat's own agent runs and ratings reach LangSmith through two small services in
+# docker-compose.override.yml. LibreChat talks to "Langfuse" at LANGFUSE_BASE_URL, which is
+# the bridge: it forwards traces to the OpenTelemetry collector (which renames attributes
+# and exports to LangSmith) and turns ratings into LangSmith feedback. The collector doesn't check these keys,
+# but LibreChat only enables tracing when they are set.
+upsert LANGFUSE_BASE_URL "http://langsmith-bridge:4318"
+upsert LANGFUSE_PUBLIC_KEY "pk-lf-collector"
+upsert LANGFUSE_SECRET_KEY "sk-lf-collector"
+upsert LANGFUSE_TRACING_ENABLED true
+# A fixed project ID skips LibreChat's project lookup, which the collector cannot answer.
+upsert LANGFUSE_PROJECT_ID "langsmith"
+# Include tool outputs in traces (LibreChat redacts them by default).
+upsert LANGFUSE_TRACE_TOOL_OUTPUTS true
+# Don't use LangChain's own LangSmith tracer inside LibreChat: it breaks LibreChat's chat runs.
 upsert LANGSMITH_TRACING false
 echo "LibreChat configured. Start it with: (cd $here/LibreChat && docker compose up -d) then open http://localhost:${LIBRECHAT_PORT:-3080}"

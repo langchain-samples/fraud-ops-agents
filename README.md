@@ -6,27 +6,31 @@ in LangSmith. All data is synthetic, generated from a fixed seed.
 
 - **CopilotKit** (an embedded chat widget) talks to the agents through CopilotKit's built-in
   LangGraph connector, including human-in-the-loop sign-off.
-- **LibreChat** (a self-hosted chat app) calls read-only versions of the agents as MCP tools.
+- **LibreChat** (a self-hosted chat app) stays the place people build and run agents. Its agents call
+  ours as MCP tools, analyst sign-off uses LibreChat's own approval card, and LibreChat's own agent
+  traces and ratings reach LangSmith through two small sidecars, with no change to LibreChat itself.
 
-> **Local demo only.** `langgraph dev` has no authentication, the LibreChat deployment listens on
-> all interfaces so LibreChat's Docker container can reach it, the CopilotKit feedback endpoint
-> has no user auth, and the LibreChat setup enables open registration. Add
+> **Local demo only.** `langgraph dev` has no authentication beyond recording the LibreChat user,
+> the LibreChat deployment listens on all interfaces so LibreChat's Docker container can reach it,
+> the CopilotKit feedback endpoint has no user auth, and the LibreChat setup enables open registration. Add
 > [Agent Server auth](https://docs.langchain.com/langsmith/auth) and your app's login before
 > running this anywhere shared.
 
 ```
- CopilotKit app (Next.js, :3000)                 LibreChat (Docker, :3080)
-   LangGraphAgent connector                        MCP client (streamable-http)
-            |                                                |
-            v                                                v
- Agent Server: deployments/copilotkit             Agent Server: deployments/librechat
-   127.0.0.1:2024                                   0.0.0.0:2025
-   rules_builder                                    rules_builder_tool
-   transaction_review (analyst sign-off)            transaction_review_tool   (read-only)
-   review_queue_triage
-            |                                                |
-            v                                                v
- LangSmith Agent fraud-ops-copilotkit             LangSmith Agent fraud-ops-librechat
+ CopilotKit app (Next.js, :3000)            LibreChat (Docker, :3080): its own agents and chats
+   LangGraphAgent connector                   MCP client --------------------+   "Langfuse" export
+            |                                 approval card on writes        |   (traces + ratings)
+            v                                                                v           |
+ Agent Server: deployments/copilotkit       Agent Server: deployments/librechat          v
+   127.0.0.1:2024                             0.0.0.0:2025, records LibreChat user  langsmith-bridge
+   rules_builder                              rules_builder_tool                       |  ratings -> feedback
+   transaction_review (sign-off)              transaction_review_tool                  v
+   review_queue_triage                        record_decision_tool (write)         otel-collector
+            |                                                |                     (Langfuse -> LangSmith
+            v                                                v                      attribute renaming)
+ LangSmith Agent fraud-ops-copilotkit       LangSmith Agent fraud-ops-librechat <---------+
+                                              one thread per LibreChat conversation:
+                                              LibreChat's turns + our tool runs + ratings
 
 Both deployments run the same package (agents/src/fraud_ops): same prompts, tools and data.
 ```
@@ -34,7 +38,7 @@ Both deployments run the same package (agents/src/fraud_ops): same prompts, tool
 | Use case | Agent | Front end | LangSmith pieces |
 | --- | --- | --- | --- |
 | Rules builder: plain-language idea to a validated, backtested rule | `rules_builder` (chat), `rules_builder_tool` (typed) | CopilotKit, LibreChat | Dataset and 6 code evaluators with a CI gate; online checks on rule validity |
-| Transaction review: evidence, recommendation, analyst sign-off | `transaction_review` (human-in-the-loop on `record_decision`), `transaction_review_tool` (read-only) | CopilotKit (approval card), LibreChat (read-only) | Dataset with ground-truth labels; online checks on audit completeness and cited evidence |
+| Transaction review: evidence, recommendation, analyst sign-off | `transaction_review` (human-in-the-loop on `record_decision`); `transaction_review_tool` and `record_decision_tool` for MCP | CopilotKit (interrupt card), LibreChat (LibreChat's own approval card on `record_decision_tool`) | Dataset with ground-truth labels; online checks on audit completeness, cited evidence and decision rationale |
 | Review queue triage: auto-close easy orders, escalate hard ones | `review_queue_triage` (Deep Agent with a reviewer subagent; sign-off on declines only) | CopilotKit | Trace tree of parallel subagent reviews |
 
 ## How the agents work
@@ -67,6 +71,7 @@ Prereqs: Docker, Node 20+, [uv](https://docs.astral.sh/uv/), the [LangSmith CLI]
    up decision_audit_complete    fraud-ops-copilotkit-local transaction_review
    up rule_tool_backtest_ok      fraud-ops-librechat-local  rules_builder_tool
    up review_tool_cites_evidence fraud-ops-librechat-local  transaction_review_tool
+   up decision_tool_has_rationale fraud-ops-librechat-local record_decision_tool
    ```
 
 3. Agents, one deployment per UI: `cd agents && uv sync`, then `./run-agent-server.sh copilotkit`
@@ -74,9 +79,11 @@ Prereqs: Docker, Node 20+, [uv](https://docs.astral.sh/uv/), the [LangSmith CLI]
    its own LangSmith Agent, environment `local` (override with `LANGSMITH_AGENT_ENVIRONMENT`).
 4. CopilotKit: `cd copilotkit-app && npm install`, link the env file with `ln -s ../.env .env.local`,
    then `npm run dev` and open http://localhost:3000.
-5. LibreChat: `./librechat/setup.sh`, then `cd librechat/LibreChat && docker compose up -d`.
-   Open http://localhost:3080, register, pick an Anthropic model, and enable the `fraud-ops`
-   MCP server in the chat's tools menu.
+5. LibreChat: `./librechat/setup.sh`, then `cd librechat/LibreChat && docker compose up -d`. This
+   also starts the `otel-collector` and `langsmith-bridge` sidecars. Open http://localhost:3080,
+   register, pick an Anthropic model, and enable the `fraud-ops` MCP server in the chat's tools menu.
+   Try: `Review txn_09016 with the fraud-ops review tool, then record your decision` to see the
+   approval card, then rate the answer from the message's More options menu.
 6. Smoke tests: `cd agents && uv run python scripts/smoke.py tools` (LibreChat deployment), and
    `uv run python scripts/smoke.py signoff|rules_chat` or `uv run python scripts/triage.py`
    (CopilotKit deployment).
@@ -89,13 +96,31 @@ Prereqs: Docker, Node 20+, [uv](https://docs.astral.sh/uv/), the [LangSmith CLI]
   `run-agent-server.sh`, and smoke-test scripts.
 - `copilotkit-app/`: Next.js app. `app/api/copilotkit/[[...slug]]/route.ts` is the whole integration
   (one `LangGraphAgent` per graph). `app/api/feedback` sends thumbs up/down to LangSmith as thread feedback.
-- `librechat/`: `librechat.yaml` (MCP server and SSRF allowlist), a compose override, and `setup.sh`.
+- `librechat/`: `librechat.yaml` (MCP server, identity headers, SSRF allowlist, approval rule), the
+  compose override with two sidecars, `otel-collector.yaml` (Langfuse-to-LangSmith attribute
+  renaming), `langsmith-bridge/bridge.py` (trace pass-through and ratings to feedback), and `setup.sh`.
 - `evals/`: datasets, offline evaluators and the CI gate runner, plus online evaluators.
+
+## How LibreChat connects (no LibreChat code changes)
+
+| Need | How |
+| --- | --- |
+| LibreChat agents use ours | MCP server `fraud-ops` in `librechat.yaml`, limited to the three `*_tool` graphs |
+| Analyst sign-off | `endpoints.agents.toolApproval.ask` on `record_decision_tool`: LibreChat's own approve, reject, edit or respond card |
+| LibreChat's own agent traces in LangSmith | LibreChat exports Langfuse-format OTLP to `LANGFUSE_BASE_URL` = the bridge, which forwards to the collector; the collector renames attributes and exports to LangSmith |
+| One thread per conversation | LibreChat sends the conversation ID in a `session_id` header; `configurable_headers` copies it into our run's metadata; the collector sets the same ID on LibreChat's spans |
+| Who asked | `X-LibreChat-User-*` headers; Agent Server auth records the user as the run identity |
+| Ratings | LibreChat posts Langfuse scores to the bridge, which writes LangSmith feedback on the rated run (or the thread) |
 
 ## Notes
 
-- Don't enable `LANGSMITH_TRACING` inside LibreChat: it breaks LibreChat's own chat runs. The agents
-  trace from Agent Server, so their traces are complete either way.
+- Don't enable `LANGSMITH_TRACING` inside LibreChat: it breaks LibreChat's own chat runs. Use the
+  collector path above.
+- LibreChat redacts MCP tool outputs in its own spans. Our tool runs are traced in full by Agent Server
+  in the same thread.
+- LibreChat's startup check of MCP servers sends none of the configured headers, so a header-based
+  secret makes LibreChat treat the server as needing OAuth. Restrict access by network policy, or validate
+  LibreChat's per-user OIDC token in `librechat_auth.py`.
 - LibreChat blocks private MCP targets by default, so `librechat.yaml` allowlists exactly
   `host.docker.internal:2025`.
 - `langsmith evaluators upload` sends only the named function, so each online evaluator keeps its

@@ -11,6 +11,25 @@
     "transaction_review_tool": {
       "path": "../../src/fraud_ops/agents.py:transaction_review_tool",
       "description": "Review one transaction id (for example txn_09003) and return a recommendation, a 0-100 risk score and the evidence behind it. Read-only."
+    },
+    "record_decision_tool": {
+      "path": "../../src/fraud_ops/agents.py:record_decision_tool",
+      "description": "WRITE: record the final decision on a transaction (approve_transaction, decline_transaction or escalate) with a rationale citing the evidence. Requires analyst approval in the chat client before it runs."
+    }
+  },
+  "auth": {
+    "path": "../../src/fraud_ops/librechat_auth.py:auth"
+  },
+  "http": {
+    "configurable_headers": {
+      "includes": [
+        "session_id",
+        "x-librechat-*"
+      ],
+      "excludes": [
+        "authorization",
+        "x-api-key"
+      ]
     }
   }
 }

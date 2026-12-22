@@ -21,10 +21,31 @@ mcpServers:
     url: http://host.docker.internal:2025/mcp   # the LibreChat deployment (agents/deployments/librechat)
     timeout: 300000            # agent tool calls run a full agent loop; allow up to 5 minutes
     serverInstructions: true
+    # Who is asking and in which conversation. Agent Server records the user as the run's
+    # identity and copies these headers into trace metadata. `session_id` is the key LangSmith
+    # uses for threads, so our agent's trace joins the LibreChat conversation's thread.
+    requestHeaders:
+      session_id: "{{LIBRECHAT_BODY_CONVERSATIONID}}"
+      X-LibreChat-User-Id: "{{LIBRECHAT_USER_ID}}"
+      X-LibreChat-User-Email: "{{LIBRECHAT_USER_EMAIL}}"
+      X-LibreChat-Conversation-Id: "{{LIBRECHAT_BODY_CONVERSATIONID}}"
+      X-LibreChat-Message-Id: "{{LIBRECHAT_BODY_MESSAGEID}}"
     toolFilter:
-      # Expose only the typed, read-only tool graphs. The chat graphs pause for
-      # analyst sign-off (interrupts), which an MCP tool call can't surface here,
-      # and queue triage writes decisions.
+      # Expose the typed tool graphs only. The chat graphs pause for sign-off with
+      # LangGraph interrupts, which LibreChat's MCP client can't show (no elicitation),
+      # so sign-off happens in LibreChat itself: see endpoints.agents.toolApproval.
       include:
         - rules_builder_tool
         - transaction_review_tool
+        - record_decision_tool   # write; gated by toolApproval below
+
+endpoints:
+  agents:
+    # Analyst sign-off: LibreChat shows its own approval card before any call to the
+    # write tool, and the call only reaches Agent Server once an analyst approves.
+    toolApproval:
+      enabled: true
+      mode: default
+      ask: ["mcp:fraud-ops:record_decision_tool"]
+      allow: ["mcp:fraud-ops:rules_builder_tool", "mcp:fraud-ops:transaction_review_tool"]
+      reason: "Analyst sign-off: approve before this decision is recorded in case management."

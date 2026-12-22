@@ -4,3 +4,36 @@ services:
       - type: bind
         source: ./librechat.yaml
         target: /app/librechat.yaml
+
+  # Copies LibreChat's own agent traces into LangSmith (see otel-collector.yaml).
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.142.0
+    container_name: librechat-otel-collector
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
+      - ./otel-capture:/capture
+    env_file:
+      - ../../.env
+    environment:
+      LANGSMITH_OTLP_ENDPOINT: ${LANGSMITH_OTLP_ENDPOINT:-https://api.smith.langchain.com/otel}
+      LANGSMITH_AGENT_ID: fraud-ops-librechat
+      LANGSMITH_AGENT_ENVIRONMENT: local
+    restart: unless-stopped
+
+  # LibreChat's "Langfuse" endpoint: forwards traces to the collector and turns
+  # LibreChat thumbs up/down into LangSmith feedback (langsmith-bridge/bridge.py).
+  langsmith-bridge:
+    image: python:3.13-alpine
+    container_name: librechat-langsmith-bridge
+    command: ["python", "-u", "/app/bridge.py"]
+    volumes:
+      - ./langsmith-bridge/bridge.py:/app/bridge.py:ro
+    env_file:
+      - ../../.env
+    environment:
+      COLLECTOR_URL: http://otel-collector:4318
+      LANGSMITH_AGENT_ID: fraud-ops-librechat
+      LANGSMITH_AGENT_ENVIRONMENT: local
+    depends_on: [otel-collector]
+    restart: unless-stopped

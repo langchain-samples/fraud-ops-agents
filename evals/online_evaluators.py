@@ -106,3 +106,17 @@ def review_tool_cites_evidence(run, example=None):
         "score": int(len(cited) >= 3),
         "comment": f"{out.get('recommendation')} risk={out.get('risk_score')}; {len(cited)} of {len(reasons)} reasons cite a value",
     }
+
+
+def decision_tool_has_rationale(run, example=None):
+    """record_decision_tool (LibreChat): each recorded decision carries a substantive rationale."""
+    out = run.get("outputs") or {}
+    if not out.get("recorded"):
+        return {}
+    rationale = out.get("rationale") or ""
+    has_value = any(ch.isdigit() for ch in rationale)
+    return {
+        "key": "decision_tool_has_rationale",
+        "score": int(len(rationale) >= 40 and has_value),
+        "comment": f"{out.get('decision')} on {out.get('transaction_id')}; rationale {len(rationale)} chars, cites a value: {has_value}",
+    }

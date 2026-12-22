@@ -1,0 +1,79 @@
+# Receives LibreChat's own agent traces and forwards them to LangSmith.
+#
+# LibreChat exports agent traces as OTLP in Langfuse's attribute format, to
+# ${LANGFUSE_BASE_URL}/api/public/otel/v1/traces. Pointing LANGFUSE_BASE_URL at this
+# collector needs no LibreChat code change. The transform below renames Langfuse
+# attributes to ones LangSmith reads (run type, inputs, outputs, model, token usage,
+# thread and metadata). To keep sending to Langfuse as well, add a second exporter.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+        traces_url_path: /api/public/otel/v1/traces
+
+processors:
+  # Conversation-title generation runs on every new chat; it's noise for fraud ops.
+  filter/drop_titles:
+    error_mode: ignore
+    traces:
+      span:
+        - attributes["langfuse.trace.name"] == "TitleRun"
+
+  transform/langfuse_to_langsmith:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          # Run type
+          - set(attributes["langsmith.span.kind"], "llm") where attributes["langfuse.observation.type"] == "generation"
+          - set(attributes["langsmith.span.kind"], "tool") where attributes["langfuse.observation.type"] == "tool"
+          - set(attributes["langsmith.span.kind"], "retriever") where attributes["langfuse.observation.type"] == "retriever"
+          - set(attributes["langsmith.span.kind"], "chain") where attributes["langsmith.span.kind"] == nil and attributes["langfuse.observation.type"] != nil
+          # Inputs and outputs (OpenInference attribute names)
+          - set(attributes["input.value"], attributes["langfuse.observation.input"]) where attributes["langfuse.observation.input"] != nil
+          - set(attributes["output.value"], attributes["langfuse.observation.output"]) where attributes["langfuse.observation.output"] != nil
+          # Model and provider
+          - set(attributes["gen_ai.request.model"], attributes["langfuse.observation.model.name"]) where attributes["langfuse.observation.model.name"] != nil
+          - set(attributes["gen_ai.system"], attributes["langfuse.observation.metadata.ls_provider"]) where attributes["langfuse.observation.metadata.ls_provider"] != nil
+          # Token usage: {"input":..,"output":..,"total":..,"input_cache_read":..,"input_cache_creation":..}
+          - set(cache["usage"], ParseJSON(attributes["langfuse.observation.usage_details"])) where attributes["langfuse.observation.usage_details"] != nil
+          - set(attributes["gen_ai.usage.input_tokens"], Int(cache["usage"]["input"])) where cache["usage"]["input"] != nil
+          - set(attributes["gen_ai.usage.output_tokens"], Int(cache["usage"]["output"])) where cache["usage"]["output"] != nil
+          - set(attributes["gen_ai.usage.total_tokens"], Int(cache["usage"]["total"])) where cache["usage"]["total"] != nil
+          - set(attributes["gen_ai.usage.cache_read_input_tokens"], Int(cache["usage"]["input_cache_read"])) where cache["usage"]["input_cache_read"] != nil
+          - set(attributes["gen_ai.usage.cache_creation_input_tokens"], Int(cache["usage"]["input_cache_creation"])) where cache["usage"]["input_cache_creation"] != nil
+          # Thread = LibreChat conversation; user and agent as metadata
+          - set(attributes["gen_ai.conversation.id"], attributes["session.id"]) where attributes["session.id"] != nil
+          - set(attributes["langsmith.metadata.session_id"], attributes["session.id"]) where attributes["session.id"] != nil
+          - set(attributes["langsmith.metadata.librechat_user_id"], attributes["user.id"]) where attributes["user.id"] != nil
+          - set(attributes["langsmith.metadata.librechat_agent_id"], attributes["langfuse.trace.metadata.agentId"]) where attributes["langfuse.trace.metadata.agentId"] != nil
+          - set(attributes["langsmith.metadata.librechat_agent_name"], attributes["langfuse.trace.metadata.agentName"]) where attributes["langfuse.trace.metadata.agentName"] != nil
+          - set(attributes["langsmith.metadata.librechat_message_id"], attributes["langfuse.trace.metadata.messageId"]) where attributes["langfuse.trace.metadata.messageId"] != nil
+          - set(attributes["langsmith.metadata.source"], "librechat")
+          # Name the root run after the LibreChat agent
+          - 'set(name, Concat(["LibreChat", attributes["langfuse.trace.metadata.agentName"]], ": ")) where IsRootSpan() and attributes["langfuse.trace.metadata.agentName"] != nil'
+          - set(name, "LibreChat chat") where IsRootSpan() and attributes["langfuse.trace.metadata.agentName"] == nil
+          - replace_pattern(name, "\"", "") where IsRootSpan()
+
+  batch: {}
+
+exporters:
+  otlphttp/langsmith:
+    endpoint: ${env:LANGSMITH_OTLP_ENDPOINT}
+    headers:
+      x-api-key: ${env:LANGSMITH_API_KEY}
+      X-Tenant-Id: ${env:LANGSMITH_WORKSPACE_ID}
+      Langsmith-Agent-Id: ${env:LANGSMITH_AGENT_ID}
+      Langsmith-Agent-Environment: ${env:LANGSMITH_AGENT_ENVIRONMENT}
+  # Local debugging only (writes conversation content to disk): add file/capture to the
+  # exporters list below to keep raw spans in ./otel-capture/spans.jsonl.
+  file/capture:
+    path: /capture/spans.jsonl
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [filter/drop_titles, transform/langfuse_to_langsmith, batch]
+      exporters: [otlphttp/langsmith]
